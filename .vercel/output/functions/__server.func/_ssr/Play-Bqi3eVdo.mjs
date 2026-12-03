@@ -1,9 +1,10 @@
 import { i as __toESM } from "../_runtime.mjs";
-import { c as CanvasTexture, g as Vector3, h as RepeatWrapping, n as useFrame, t as Canvas, v as require_jsx_runtime, y as require_react } from "../_libs/@react-three/fiber+[...].mjs";
-import { a as WORLD, c as MEMORY_ANCHOR, d as ZONE_NAME, f as recordById, h as setHumLevel, i as SKINS, l as MEMORY_ID, m as chime, n as Settling, o as CANON_LABEL, p as useGameStore, r as CLOTHS, s as COMPANION_SHELF, u as PLACE_NOTES } from "./routes-DhP25J7r.mjs";
-import { a as useRapier, i as RigidBody, n as CuboidCollider, r as Physics, t as CapsuleCollider } from "../_libs/@react-three/rapier+[...].mjs";
+import { C as require_react, S as require_jsx_runtime, a as useFrame, b as Vector3, d as CanvasTexture, f as Color, i as Canvas, n as useGLTF, t as useAnimations, y as RepeatWrapping } from "../_libs/@react-three/drei+[...].mjs";
+import { a as WORLD, c as MEMORY_ANCHOR, d as ZONE_NAME, f as recordById, h as setHumLevel, i as SKINS, l as MEMORY_ID, m as chime, n as Settling, o as CANON_LABEL, p as useGameStore, r as CLOTHS, s as COMPANION_SHELF, u as PLACE_NOTES } from "./routes-dypO3OkG.mjs";
+import { a as useBeforePhysicsStep, i as RigidBody, n as CuboidCollider, o as useRapier, r as Physics, t as CapsuleCollider } from "../_libs/react-three__rapier.mjs";
+import { t as clone } from "../_libs/three.mjs";
 import { a as Camera, n as VolumeX, o as BookOpen, r as Volume2, t as X } from "../_libs/lucide-react.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/Play-CnFAut_V.js
+//#region node_modules/.nitro/vite/services/ssr/assets/Play-Bqi3eVdo.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 var GAME_KEYS = /* @__PURE__ */ new Set([
@@ -183,13 +184,13 @@ var BOXES = [
 	{
 		position: [
 			0,
-			.47,
-			-2.5
+			.4,
+			-2.75
 		],
 		size: [
 			4.2,
-			.3,
-			5.2
+			.28,
+			5.6
 		],
 		color: "sand",
 		rotation: [
@@ -491,8 +492,117 @@ var PALMS = [
 function dampAngle(current, target, lambda, dt) {
 	return current + Math.atan2(Math.sin(target - current), Math.cos(target - current)) * (1 - Math.exp(-lambda * dt));
 }
+/** Rapier kinematic-character tuning. Lengths are meters.
+*
+* Re-measured on a fixed 1/60 step, capsule 0.40 × 0.28, against flat ground,
+* isolated lips, and this courtyard. Do not loosen these independently.
+*
+* Skin 0.05 with stick -2 is the quiet pair: about 2 mm of vertical change per
+* step while walking. Skin 0.02 at the same stick steps ~33 mm. Stick -4 or
+* stronger at skin 0.05 steps 67–133 mm. At rest every skin from 0.01 to 0.12
+* is stable; the float you see is the offset itself, not jitter.
+*
+* Autostep 0.32 clears a 0.40 lip (round bottom adds ~0.08) and blocks 0.44.
+* The 0.90 memory plinth does not autostep. Stairs with 0.50 treads still
+* climb at a 0.34 rise, so a future riser must stay at or under 0.40.
+* Snap 0.22 keeps a 0.36 drop grounded. A 0.50 drop is airborne for 83 ms
+* (still inside coyote). The 1.10 terrace is airborne for 0.20 s, so coyote
+* has already expired. Nudge 0 wedges in corners; 0.0002 slides out.
+*
+* Jump apex is 1.21, not v²/2g = 1.28, because gravity is applied on the
+* launch step. Holding forward, that hop covers 1.52 m at a walk and 2.51 m
+* at a run. It clears the first terrace face. The upper mass (top at 2.30)
+* is still reachable: the two terraces overlap in z, and the solver steps
+* the seam during a jump. That is geometry, not a short jump. Separate or
+* raise that face before treating it as a gate. World gravity does not move
+* this kinematic body; it is here so a later dynamic prop falls at the same rate.
+*/
+/** World step. The character controller solves once per Rapier substep. */
+var PHYSICS_STEP = 1 / 60;
+var MAX_FRAME = .1;
+/** Gap kept between the capsule and geometry. Zero jitters; large values float. */
+var SKIN = .05;
+/** Downward catch after a step. See the measured drop limits above. */
+var SNAP = .22;
+var AUTOSTEP_HEIGHT = .32;
+var AUTOSTEP_MIN_WIDTH = .12;
+/** Walkable slopes. Slide must be steeper, or the solver both climbs and slips. */
+var MAX_CLIMB_ANGLE = 50 * Math.PI / 180;
+var MIN_SLIDE_ANGLE = 60 * Math.PI / 180;
+var NORMAL_NUDGE = 2e-4;
+var COYOTE = .12;
+var JUMP_BUFFER = .12;
+var AIR_CONTROL = .55;
 var WALK = 4.6;
 var RUN = 7.6;
+var CAPSULE_HALF = .4;
+var CAPSULE_RADIUS = .28;
+/** Feet just above the ground so the first snap settles instead of dropping. */
+var SPAWN_Y = .7600000000000001;
+/** KayKit Adventurers "Rogue", CC0. Weapons stripped; Idle / walk / run / jump kept. */
+var URL = "/models/figure.glb";
+var SKIN_PART = /head|arm/i;
+function Figure({ pose, skin, cloth }) {
+	const { scene, animations } = useGLTF(URL);
+	const model = (0, import_react.useMemo)(() => clone(scene), [scene]);
+	const { actions } = useAnimations(animations, model);
+	const parts = (0, import_react.useRef)([]);
+	const clip = (0, import_react.useRef)("Idle");
+	(0, import_react.useLayoutEffect)(() => {
+		const painted = [];
+		model.traverse((obj) => {
+			const mesh = obj;
+			if (!mesh.isMesh) return;
+			const mat = mesh.material.clone();
+			mat.metalness = 0;
+			mat.roughness = /head|arm/i.test(mesh.name) ? .68 : .86;
+			mesh.material = mat;
+			mesh.castShadow = true;
+			mesh.receiveShadow = true;
+			painted.push({
+				mesh,
+				kind: SKIN_PART.test(mesh.name) ? "skin" : "cloth"
+			});
+		});
+		parts.current = painted;
+		return () => {
+			for (const part of painted) part.mesh.material.dispose();
+		};
+	}, [model]);
+	(0, import_react.useLayoutEffect)(() => {
+		const skinColor = new Color(skin).lerp(new Color("#ffffff"), .48);
+		const clothColor = new Color(cloth).lerp(new Color("#ffffff"), .36);
+		for (const part of parts.current) part.mesh.material.color.copy(part.kind === "skin" ? skinColor : clothColor);
+	}, [
+		skin,
+		cloth,
+		model
+	]);
+	(0, import_react.useLayoutEffect)(() => {
+		actions.Idle?.reset().fadeIn(.15).play();
+	}, [actions]);
+	useFrame(() => {
+		const next = pose.current?.air ? "Jump_Idle" : pose.current?.moving ? pose.current.run ? "Running_A" : "Walking_A" : "Idle";
+		if (next === clip.current) return;
+		const prev = actions[clip.current];
+		const action = actions[next];
+		if (!action) return;
+		action.enabled = true;
+		action.reset().fadeIn(.16).play();
+		prev?.fadeOut(.16);
+		clip.current = next;
+	});
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("primitive", {
+		object: model,
+		position: [
+			0,
+			-.71,
+			0
+		],
+		scale: 1.12
+	});
+}
+useGLTF.preload(URL);
 var INTERACT_RADIUS = 3.2;
 function Player({ onReady }) {
 	const body = (0, import_react.useRef)(null);
@@ -511,7 +621,8 @@ function Player({ onReady }) {
 	const pitch = (0, import_react.useRef)(.32);
 	const dragging = (0, import_react.useRef)(false);
 	const lookPointer = (0, import_react.useRef)(null);
-	const coyote = (0, import_react.useRef)(.14);
+	const coyote = (0, import_react.useRef)(COYOTE);
+	const settling = (0, import_react.useRef)(true);
 	const jumpBuffer = (0, import_react.useRef)(0);
 	const jumpPrev = (0, import_react.useRef)(false);
 	const interactPrev = (0, import_react.useRef)(false);
@@ -521,13 +632,19 @@ function Player({ onReady }) {
 	const readySent = (0, import_react.useRef)(false);
 	const nearRef = (0, import_react.useRef)(false);
 	const modePrev = (0, import_react.useRef)(useGameStore.getState().cameraMode);
+	const pose = (0, import_react.useRef)({
+		moving: false,
+		run: false,
+		air: false
+	});
 	(0, import_react.useEffect)(() => {
-		const controller = world.createCharacterController(.04);
-		controller.enableSnapToGround(.4);
-		controller.enableAutostep(.45, .2, true);
+		const controller = world.createCharacterController(SKIN);
+		controller.enableSnapToGround(SNAP);
+		controller.enableAutostep(AUTOSTEP_HEIGHT, AUTOSTEP_MIN_WIDTH, false);
 		controller.setSlideEnabled(true);
-		controller.setMaxSlopeClimbAngle(48 * Math.PI / 180);
-		controller.setMinSlopeSlideAngle(36 * Math.PI / 180);
+		controller.setMaxSlopeClimbAngle(MAX_CLIMB_ANGLE);
+		controller.setMinSlopeSlideAngle(MIN_SLIDE_ANGLE);
+		controller.setNormalNudgeFactor(NORMAL_NUDGE);
 		ctrl.current = controller;
 		return () => {
 			world.removeCharacterController(controller);
@@ -567,13 +684,73 @@ function Player({ onReady }) {
 			window.removeEventListener("pointercancel", up);
 		};
 	}, []);
-	useFrame((state, delta) => {
-		const dt = Math.min(delta, .1);
+	useBeforePhysicsStep(() => {
 		const rb = body.current;
 		const controller = ctrl.current;
 		if (!rb || !controller) return;
 		const collider = rb.collider(0);
 		if (!collider) return;
+		const h = PHYSICS_STEP;
+		const input = readMove();
+		const speed = input.run ? RUN : WALK;
+		const basis = camYaw.current;
+		const fx = -Math.sin(basis);
+		const fz = -Math.cos(basis);
+		const rx = Math.cos(basis);
+		const rz = -Math.sin(basis);
+		let wx = fx * input.z + rx * input.x;
+		let wz = fz * input.z + rz * input.x;
+		if (wx * wx + wz * wz > 1e-4) {
+			const inv = 1 / Math.hypot(wx, wz);
+			wx *= inv;
+			wz *= inv;
+		}
+		if (input.jump && !jumpPrev.current) jumpBuffer.current = JUMP_BUFFER;
+		jumpPrev.current = input.jump;
+		jumpBuffer.current = Math.max(0, jumpBuffer.current - h);
+		const wasGrounded = controller.computedGrounded();
+		if (wasGrounded) {
+			settling.current = false;
+			coyote.current = COYOTE;
+		} else coyote.current = Math.max(0, coyote.current - h);
+		let launched = false;
+		if (jumpBuffer.current > 0 && (wasGrounded || coyote.current > 0 || settling.current) && vy.current <= .25) {
+			vy.current = 8;
+			jumpBuffer.current = 0;
+			coyote.current = 0;
+			launched = true;
+		}
+		vy.current -= 25 * h;
+		if (vy.current < -22) vy.current = -22;
+		if (!launched && wasGrounded && vy.current < 0) vy.current = -2;
+		if (launched || vy.current > 0) controller.disableSnapToGround();
+		else controller.enableSnapToGround(SNAP);
+		const air = !wasGrounded && coyote.current <= 0 && !settling.current ? AIR_CONTROL : 1;
+		move.x = wx * speed * air * h;
+		move.y = vy.current * h;
+		move.z = wz * speed * air * h;
+		controller.computeColliderMovement(collider, move);
+		const corrected = controller.computedMovement();
+		const cx = corrected.x;
+		const cy = corrected.y;
+		const cz = corrected.z;
+		const p = rb.translation();
+		const ny = p.y + cy;
+		rb.setNextKinematicTranslation({
+			x: p.x + cx,
+			y: ny,
+			z: p.z + cz
+		});
+		if (controller.computedGrounded() && vy.current < 0) vy.current = -2;
+	});
+	useFrame((state, delta) => {
+		const dt = Math.min(delta, MAX_FRAME);
+		const rb = body.current;
+		if (!rb) return;
+		const p = rb.translation();
+		const nx = p.x;
+		const ny = p.y;
+		const nz = p.z;
 		const store = useGameStore.getState();
 		if (store.cameraMode !== modePrev.current) {
 			if (store.cameraMode === "first") {
@@ -597,37 +774,6 @@ function Player({ onReady }) {
 			wx *= inv;
 			wz *= inv;
 		}
-		const grounded = controller.computedGrounded();
-		if (grounded) coyote.current = .14;
-		else coyote.current = Math.max(0, coyote.current - dt);
-		if (input.jump && !jumpPrev.current) jumpBuffer.current = .14;
-		jumpPrev.current = input.jump;
-		jumpBuffer.current = Math.max(0, jumpBuffer.current - dt);
-		if (jumpBuffer.current > 0 && (grounded || coyote.current > 0) && vy.current <= .2) {
-			vy.current = 7.4;
-			jumpBuffer.current = 0;
-			coyote.current = 0;
-		}
-		vy.current -= 22 * dt;
-		if (vy.current < -18) vy.current = -18;
-		if (grounded && vy.current < 0) vy.current = -2;
-		if (vy.current > 0) controller.disableSnapToGround();
-		else controller.enableSnapToGround(.4);
-		const air = grounded || coyote.current > 0 ? 1 : .7;
-		move.x = wx * speed * air * dt;
-		move.y = vy.current * dt;
-		move.z = wz * speed * air * dt;
-		controller.computeColliderMovement(collider, move);
-		const deltaMove = controller.computedMovement();
-		const p = rb.translation();
-		const nx = p.x + deltaMove.x;
-		const ny = p.y + deltaMove.y;
-		const nz = p.z + deltaMove.z;
-		rb.setNextKinematicTranslation({
-			x: nx,
-			y: ny,
-			z: nz
-		});
 		if (store.cameraMode === "first") bodyYaw.current = camYaw.current;
 		else if (moving) bodyYaw.current = dampAngle(bodyYaw.current, Math.atan2(-wx, -wz), 12, dt);
 		if (store.cameraMode === "third" && !dragging.current && !moving) {
@@ -637,12 +783,15 @@ function Player({ onReady }) {
 		if (visual.current) {
 			visual.current.rotation.y = bodyYaw.current + Math.PI;
 			visual.current.visible = store.cameraMode !== "first";
-			visual.current.position.y = .12 + (moving ? Math.sin(state.clock.elapsedTime * (input.run ? 14 : 9)) * .035 : 0);
 		}
+		const grounded = ctrl.current?.computedGrounded() ?? true;
+		pose.current.moving = moving;
+		pose.current.run = input.run;
+		pose.current.air = !grounded && !settling.current;
 		if (store.cameraMode === "first") {
 			const c = Math.cos(pitch.current);
 			const s = Math.sin(pitch.current);
-			const eyeY = ny + .5;
+			const eyeY = ny + .62;
 			const ffx = -Math.sin(camYaw.current);
 			const ffz = -Math.cos(camYaw.current);
 			desired.set(nx, eyeY, nz);
@@ -653,7 +802,7 @@ function Player({ onReady }) {
 			const cfx = -Math.sin(camYaw.current);
 			const cfz = -Math.cos(camYaw.current);
 			desired.set(nx - cfx * back, ny + height, nz - cfz * back);
-			look.set(nx, ny + .85, nz);
+			look.set(nx, ny + .7, nz);
 		}
 		const cam = state.camera;
 		if (!booted.current) {
@@ -695,7 +844,7 @@ function Player({ onReady }) {
 		colliders: false,
 		position: [
 			0,
-			1.35,
+			SPAWN_Y,
 			9
 		],
 		enabledRotations: [
@@ -703,102 +852,13 @@ function Player({ onReady }) {
 			false,
 			false
 		],
-		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CapsuleCollider, { args: [.4, .28] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("group", {
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CapsuleCollider, { args: [CAPSULE_HALF, CAPSULE_RADIUS] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("group", {
 			ref: visual,
-			children: [
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					castShadow: true,
-					position: [
-						0,
-						0,
-						0
-					],
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("capsuleGeometry", { args: [
-						.28,
-						.78,
-						6,
-						10
-					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meshStandardMaterial", {
-						color: cloth,
-						roughness: .78
-					})]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					castShadow: true,
-					position: [
-						.32,
-						.12,
-						0
-					],
-					rotation: [
-						0,
-						0,
-						.18
-					],
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("capsuleGeometry", { args: [
-						.07,
-						.36,
-						4,
-						8
-					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meshStandardMaterial", {
-						color: skin,
-						roughness: .7
-					})]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					castShadow: true,
-					position: [
-						-.32,
-						.12,
-						0
-					],
-					rotation: [
-						0,
-						0,
-						-.18
-					],
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("capsuleGeometry", { args: [
-						.07,
-						.36,
-						4,
-						8
-					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meshStandardMaterial", {
-						color: skin,
-						roughness: .7
-					})]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					castShadow: true,
-					position: [
-						0,
-						.62,
-						0
-					],
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("sphereGeometry", { args: [
-						.2,
-						16,
-						14
-					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meshStandardMaterial", {
-						color: skin,
-						roughness: .62
-					})]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					position: [
-						0,
-						.64,
-						.16
-					],
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("boxGeometry", { args: [
-						.07,
-						.045,
-						.06
-					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meshStandardMaterial", {
-						color: WORLD.skinDeep,
-						roughness: .5
-					})]
-				})
-			]
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Figure, {
+				pose,
+				skin,
+				cloth
+			})
 		})]
 	});
 }
@@ -1254,9 +1314,11 @@ function Scene({ onReady }) {
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Physics, {
 				gravity: [
 					0,
-					-22,
+					-25,
 					0
 				],
+				timeStep: PHYSICS_STEP,
+				interpolate: true,
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(World, {}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Player, { onReady })]
 			})
 		})

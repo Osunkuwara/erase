@@ -90,6 +90,20 @@
   );
 }
 
+.cesium-world .cesium-viewer,
+.cesium-world .cesium-viewer-cesiumWidgetContainer,
+.cesium-world .cesium-widget,
+.cesium-world .cesium-widget canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.cesium-world .cesium-viewer-bottom {
+  top: 4.75rem;
+  bottom: auto;
+  left: 0.75rem;
+}
+
 .hud-top {
   background: linear-gradient(
     to bottom,

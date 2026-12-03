@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { Physics } from "@react-three/rapier";
 import { Player } from "@/game/Player";
 import { WORLD } from "@/game/palette";
+import { GRAVITY, PHYSICS_STEP } from "@/game/physics";
 import { World } from "@/game/World";
 
 type SceneProps = {
@@ -31,7 +32,7 @@ export function Scene({ onReady }: SceneProps) {
         shadow-bias={-0.0006}
       />
       <Suspense fallback={null}>
-        <Physics gravity={[0, -22, 0]}>
+        <Physics gravity={[0, -GRAVITY, 0]} timeStep={PHYSICS_STEP} interpolate>
           <World />
           <Player onReady={onReady} />
         </Physics>

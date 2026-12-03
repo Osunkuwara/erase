@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { BookOpen, Camera, Volume2, VolumeX, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BookOpen, Camera, Globe, Volume2, VolumeX, X } from "lucide-react";
 import { tryRecord } from "@/game/actions";
 import {
   CANON_LABEL,
@@ -9,61 +9,76 @@ import {
   ZONE_NAME,
   recordById,
 } from "@/game/content";
-import { setHold, setStick } from "@/game/input";
+import { setHold, setStick, pulseAction } from "@/game/input";
 import { useGameStore } from "@/game/store";
 
 function Joystick() {
   const pad = useRef<HTMLDivElement>(null);
-  const pointer = useRef<number | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
 
-  function place(event: PointerEvent<HTMLDivElement>) {
-    const rect = pad.current?.getBoundingClientRect();
-    if (!rect) return;
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    let x = (event.clientX - cx) / (rect.width / 2);
-    let y = (event.clientY - cy) / (rect.height / 2);
-    const mag = Math.hypot(x, y);
-    if (mag < 0.12) {
-      x = 0;
-      y = 0;
-    } else if (mag > 1) {
-      x /= mag;
-      y /= mag;
-    }
-    setKnob({ x, y });
-    setStick(x, y, mag >= 0.12);
-  }
+  useEffect(() => {
+    const el = pad.current;
+    if (!el) return;
+
+    let active: number | null = null;
+
+    const place = (event: PointerEvent) => {
+      const rect = el.getBoundingClientRect();
+      const radius = rect.width / 2;
+      let x = (event.clientX - (rect.left + radius)) / radius;
+      let y = (event.clientY - (rect.top + radius)) / radius;
+      const mag = Math.hypot(x, y);
+      if (mag < 0.12) {
+        x = 0;
+        y = 0;
+      } else if (mag > 1) {
+        x /= mag;
+        y /= mag;
+      }
+      setKnob({ x, y });
+      setStick(x, y, mag >= 0.12);
+    };
+
+    const down = (event: PointerEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      active = event.pointerId;
+      el.setPointerCapture(event.pointerId);
+      place(event);
+    };
+    const move = (event: PointerEvent) => {
+      if (active !== event.pointerId) return;
+      event.preventDefault();
+      place(event);
+    };
+    const up = (event: PointerEvent) => {
+      if (active !== event.pointerId) return;
+      active = null;
+      setKnob({ x: 0, y: 0 });
+      setStick(0, 0, false);
+    };
+
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    return () => {
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      setStick(0, 0, false);
+    };
+  }, []);
 
   return (
     <div
       ref={pad}
       data-ui
-      className="relative size-32 rounded-full border border-border bg-surface/80"
-      onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        pointer.current = event.pointerId;
-        place(event);
-      }}
-      onPointerMove={(event) => {
-        if (pointer.current !== event.pointerId) return;
-        place(event);
-      }}
-      onPointerUp={(event) => {
-        if (pointer.current !== event.pointerId) return;
-        pointer.current = null;
-        setKnob({ x: 0, y: 0 });
-        setStick(0, 0, false);
-      }}
-      onPointerCancel={() => {
-        pointer.current = null;
-        setKnob({ x: 0, y: 0 });
-        setStick(0, 0, false);
-      }}
+      className="pointer-events-auto relative size-32 touch-none rounded-full border border-border bg-surface/80 select-none"
     >
       <span
-        className="absolute top-1/2 left-1/2 size-12 rounded-full bg-accent"
+        className="pointer-events-none absolute top-1/2 left-1/2 size-12 rounded-full bg-accent"
         style={{ transform: `translate(calc(-50% + ${knob.x * 36}px), calc(-50% + ${knob.y * 36}px))` }}
       />
     </div>
@@ -81,20 +96,49 @@ function HoldButton({
   disabled?: boolean;
   onPress?: () => void;
 }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const press = useRef(onPress);
+  press.current = onPress;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    let active: number | null = null;
+    const down = (event: PointerEvent) => {
+      if (el.disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      active = event.pointerId;
+      el.setPointerCapture(event.pointerId);
+      setHold(hold, true);
+      if (hold === "jump" || hold === "interact") pulseAction(hold);
+      press.current?.();
+    };
+    const up = (event: PointerEvent) => {
+      if (active !== event.pointerId) return;
+      active = null;
+      setHold(hold, false);
+    };
+
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    return () => {
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      setHold(hold, false);
+    };
+  }, [hold]);
+
   return (
     <button
+      ref={ref}
       type="button"
       data-ui
       disabled={disabled}
-      className="min-h-14 min-w-14 rounded-full border border-border bg-surface px-4 text-sm font-medium text-fg disabled:opacity-40"
-      onPointerDown={(event) => {
-        event.preventDefault();
-        setHold(hold, true);
-        onPress?.();
-      }}
-      onPointerUp={() => setHold(hold, false)}
-      onPointerLeave={() => setHold(hold, false)}
-      onPointerCancel={() => setHold(hold, false)}
+      className="pointer-events-auto min-h-14 min-w-14 touch-none rounded-full border border-border bg-surface px-4 text-sm font-medium text-fg select-none disabled:opacity-40"
       onContextMenu={(event) => event.preventDefault()}
     >
       {label}
@@ -110,7 +154,15 @@ function Badge({ status }: { status: keyof typeof CANON_LABEL }) {
   );
 }
 
-export function Hud({ onLeave }: { onLeave: () => void }) {
+export function Hud({
+  onLeave,
+  realm,
+  onRealm,
+}: {
+  onLeave: () => void;
+  realm: "terrace" | "globe";
+  onRealm: (realm: "terrace" | "globe") => void;
+}) {
   const playerName = useGameStore((s) => s.playerName);
   const cameraMode = useGameStore((s) => s.cameraMode);
   const toggleCamera = useGameStore((s) => s.toggleCamera);
@@ -147,7 +199,9 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
     <div className="pointer-events-none absolute inset-0 z-10">
       <header className="hud-top pointer-events-none flex items-start justify-between gap-3 px-4 pt-4 pb-10">
         <div className="pointer-events-auto" data-ui>
-          <p className="text-xs tracking-widest text-accent uppercase">{ZONE_NAME}</p>
+          <p className="text-xs tracking-widest text-accent uppercase">
+            {realm === "globe" ? "Cesium world" : ZONE_NAME}
+          </p>
           <p className="font-display text-2xl leading-none text-fg">{playerName}</p>
         </div>
         <div className="pointer-events-auto flex gap-2" data-ui>
@@ -170,6 +224,14 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
           <button
             type="button"
             className="flex size-11 items-center justify-center rounded-lg border border-border bg-surface text-fg"
+            onClick={() => onRealm(realm === "globe" ? "terrace" : "globe")}
+            aria-label={realm === "globe" ? "Return to the terrace" : "Enter the Cesium world"}
+          >
+            <Globe className="size-5" />
+          </button>
+          <button
+            type="button"
+            className="flex size-11 items-center justify-center rounded-lg border border-border bg-surface text-fg"
             onClick={() => setArchiveOpen(true)}
             aria-label="Open archive"
           >
@@ -185,12 +247,12 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
       ) : null}
 
       <p className="pointer-events-none absolute bottom-8 left-1/2 hidden -translate-x-1/2 rounded-lg bg-surface px-4 py-2 text-center text-sm text-fg md:block">
-        {nearMemory
-          ? recorded
-            ? "Already in the archive"
-            : "Press E to record this memory"
-          : cameraMode === "third"
-            ? "WASD move · Shift run · Space jump · drag to look · C camera"
+        {realm === "globe"
+          ? "WASD walk the globe · Shift run · Space jump · drag to look"
+          : nearMemory
+            ? recorded
+              ? "Already in the archive"
+              : "Press E to record this memory"
             : "WASD move · Shift run · Space jump · drag to look · C camera"}
       </p>
 

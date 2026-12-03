@@ -55,6 +55,7 @@
     "@tanstack/router-plugin": "^1.168.0",
     "@vitejs/plugin-react": "^5.2.0",
     "better-auth": "~1.6.30",
+    "cesium": "^1.147.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -79,6 +80,7 @@
     "typescript": "^5.7.0",
     "vaul": "^1.1.2",
     "vite": "^8.2.0",
+    "vite-plugin-cesium": "^1.2.23",
     "zod": "^4.4.0",
     "zustand": "^5.0.0"
   },

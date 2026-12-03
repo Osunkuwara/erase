@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { CapsuleCollider, RigidBody, useRapier, type RapierRigidBody } from "@react-three/rapier";
+import { CapsuleCollider, RigidBody, useBeforePhysicsStep, useRapier, type RapierRigidBody } from "@react-three/rapier";
 import type { KinematicCharacterController } from "@dimforge/rapier3d-compat";
 import type { Group } from "three";
 import * as THREE from "three";
@@ -11,11 +11,33 @@ import { MEMORY_ANCHOR, MEMORY_ID } from "@/game/content";
 import { readMove } from "@/game/input";
 import { HUM_SOURCES } from "@/game/layout";
 import { dampAngle } from "@/game/math";
-import { CLOTHS, SKINS, WORLD } from "@/game/palette";
+import {
+  AIR_CONTROL,
+  AUTOSTEP_HEIGHT,
+  AUTOSTEP_MIN_WIDTH,
+  CAPSULE_HALF,
+  CAPSULE_RADIUS,
+  COYOTE,
+  FALL_MAX,
+  GRAVITY,
+  GROUND_STICK,
+  JUMP_BUFFER,
+  JUMP_SPEED,
+  MAX_CLIMB_ANGLE,
+  MAX_FRAME,
+  MIN_SLIDE_ANGLE,
+  NORMAL_NUDGE,
+  PHYSICS_STEP,
+  RUN,
+  SKIN,
+  SNAP,
+  SPAWN_Y,
+  WALK,
+} from "@/game/physics";
+import { Figure, type FigurePose } from "@/game/Figure";
+import { CLOTHS, SKINS } from "@/game/palette";
 import { useGameStore } from "@/game/store";
 
-const WALK = 4.6;
-const RUN = 7.6;
 const INTERACT_RADIUS = 3.2;
 
 type PlayerProps = {
@@ -36,24 +58,26 @@ export function Player({ onReady }: PlayerProps) {
   const pitch = useRef(0.32);
   const dragging = useRef(false);
   const lookPointer = useRef<number | null>(null);
-  const coyote = useRef(0.14);
+  const coyote = useRef(COYOTE);
+  const settling = useRef(true);
   const jumpBuffer = useRef(0);
   const jumpPrev = useRef(false);
   const interactPrev = useRef(false);
   const vy = useRef(0);
   const booted = useRef(false);
   const published = useRef(false);
-  const readySent = useRef(false);
   const nearRef = useRef(false);
   const modePrev = useRef(useGameStore.getState().cameraMode);
+  const pose = useRef<FigurePose>({ moving: false, run: false, air: false });
 
   useEffect(() => {
-    const controller = world.createCharacterController(0.04);
-    controller.enableSnapToGround(0.4);
-    controller.enableAutostep(0.45, 0.2, true);
+    const controller = world.createCharacterController(SKIN);
+    controller.enableSnapToGround(SNAP);
+    controller.enableAutostep(AUTOSTEP_HEIGHT, AUTOSTEP_MIN_WIDTH, false);
     controller.setSlideEnabled(true);
-    controller.setMaxSlopeClimbAngle((48 * Math.PI) / 180);
-    controller.setMinSlopeSlideAngle((36 * Math.PI) / 180);
+    controller.setMaxSlopeClimbAngle(MAX_CLIMB_ANGLE);
+    controller.setMinSlopeSlideAngle(MIN_SLIDE_ANGLE);
+    controller.setNormalNudgeFactor(NORMAL_NUDGE);
     ctrl.current = controller;
     return () => {
       world.removeCharacterController(controller);
@@ -61,6 +85,10 @@ export function Player({ onReady }: PlayerProps) {
       clearProbe();
     };
   }, [world]);
+
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
 
   useEffect(() => {
     const down = (event: PointerEvent) => {
@@ -98,13 +126,88 @@ export function Player({ onReady }: PlayerProps) {
     };
   }, []);
 
-  useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.1);
+  useBeforePhysicsStep(() => {
     const rb = body.current;
     const controller = ctrl.current;
     if (!rb || !controller) return;
     const collider = rb.collider(0);
     if (!collider) return;
+
+    const h = PHYSICS_STEP;
+    const input = readMove();
+    const speed = input.run ? RUN : WALK;
+    const basis = camYaw.current;
+    const fx = -Math.sin(basis);
+    const fz = -Math.cos(basis);
+    const rx = Math.cos(basis);
+    const rz = -Math.sin(basis);
+    let wx = fx * input.z + rx * input.x;
+    let wz = fz * input.z + rz * input.x;
+    const moving = wx * wx + wz * wz > 0.0001;
+    if (moving) {
+      const inv = 1 / Math.hypot(wx, wz);
+      wx *= inv;
+      wz *= inv;
+    }
+
+    if (input.jump && !jumpPrev.current) jumpBuffer.current = JUMP_BUFFER;
+    jumpPrev.current = input.jump;
+    jumpBuffer.current = Math.max(0, jumpBuffer.current - h);
+
+    const wasGrounded = controller.computedGrounded();
+    if (wasGrounded) {
+      settling.current = false;
+      coyote.current = COYOTE;
+    } else {
+      coyote.current = Math.max(0, coyote.current - h);
+    }
+
+    let launched = false;
+    if (
+      jumpBuffer.current > 0 &&
+      (wasGrounded || coyote.current > 0 || settling.current) &&
+      vy.current <= 0.25
+    ) {
+      vy.current = JUMP_SPEED;
+      jumpBuffer.current = 0;
+      coyote.current = 0;
+      launched = true;
+    }
+
+    vy.current -= GRAVITY * h;
+    if (vy.current < FALL_MAX) vy.current = FALL_MAX;
+    if (!launched && wasGrounded && vy.current < 0) vy.current = GROUND_STICK;
+
+    // Snap stays on while walking and falling so the skin gap still counts as ground.
+    // It stays off only while rising, which is what lets a jump clear a ledge.
+    if (launched || vy.current > 0) controller.disableSnapToGround();
+    else controller.enableSnapToGround(SNAP);
+
+    const airborne = !wasGrounded && coyote.current <= 0 && !settling.current;
+    const air = airborne ? AIR_CONTROL : 1;
+    move.x = wx * speed * air * h;
+    move.y = vy.current * h;
+    move.z = wz * speed * air * h;
+    controller.computeColliderMovement(collider, move);
+    const corrected = controller.computedMovement();
+    const cx = corrected.x;
+    const cy = corrected.y;
+    const cz = corrected.z;
+    const p = rb.translation();
+    const ny = p.y + cy;
+    rb.setNextKinematicTranslation({ x: p.x + cx, y: ny, z: p.z + cz });
+    const nowGrounded = controller.computedGrounded();
+    if (nowGrounded && vy.current < 0) vy.current = GROUND_STICK;
+  });
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, MAX_FRAME);
+    const rb = body.current;
+    if (!rb) return;
+    const p = rb.translation();
+    const nx = p.x;
+    const ny = p.y;
+    const nz = p.z;
 
     const store = useGameStore.getState();
     if (store.cameraMode !== modePrev.current) {
@@ -131,39 +234,6 @@ export function Player({ onReady }: PlayerProps) {
       wz *= inv;
     }
 
-    const grounded = controller.computedGrounded();
-    if (grounded) coyote.current = 0.14;
-    else coyote.current = Math.max(0, coyote.current - dt);
-
-    if (input.jump && !jumpPrev.current) jumpBuffer.current = 0.14;
-    jumpPrev.current = input.jump;
-    jumpBuffer.current = Math.max(0, jumpBuffer.current - dt);
-
-    if (jumpBuffer.current > 0 && (grounded || coyote.current > 0) && vy.current <= 0.2) {
-      vy.current = 7.4;
-      jumpBuffer.current = 0;
-      coyote.current = 0;
-    }
-
-    vy.current -= 22 * dt;
-    if (vy.current < -18) vy.current = -18;
-    if (grounded && vy.current < 0) vy.current = -2;
-
-    if (vy.current > 0) controller.disableSnapToGround();
-    else controller.enableSnapToGround(0.4);
-
-    const air = grounded || coyote.current > 0 ? 1 : 0.7;
-    move.x = wx * speed * air * dt;
-    move.y = vy.current * dt;
-    move.z = wz * speed * air * dt;
-    controller.computeColliderMovement(collider, move);
-    const deltaMove = controller.computedMovement();
-    const p = rb.translation();
-    const nx = p.x + deltaMove.x;
-    const ny = p.y + deltaMove.y;
-    const nz = p.z + deltaMove.z;
-    rb.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
-
     if (store.cameraMode === "first") {
       bodyYaw.current = camYaw.current;
     } else if (moving) {
@@ -178,14 +248,17 @@ export function Player({ onReady }: PlayerProps) {
     if (visual.current) {
       visual.current.rotation.y = bodyYaw.current + Math.PI;
       visual.current.visible = store.cameraMode !== "first";
-      visual.current.position.y =
-        0.12 + (moving ? Math.sin(state.clock.elapsedTime * (input.run ? 14 : 9)) * 0.035 : 0);
     }
+
+    const grounded = ctrl.current?.computedGrounded() ?? true;
+    pose.current.moving = moving;
+    pose.current.run = input.run;
+    pose.current.air = !grounded && !settling.current;
 
     if (store.cameraMode === "first") {
       const c = Math.cos(pitch.current);
       const s = Math.sin(pitch.current);
-      const eyeY = ny + 0.5;
+      const eyeY = ny + 0.62;
       const ffx = -Math.sin(camYaw.current);
       const ffz = -Math.cos(camYaw.current);
       desired.set(nx, eyeY, nz);
@@ -196,7 +269,7 @@ export function Player({ onReady }: PlayerProps) {
       const cfx = -Math.sin(camYaw.current);
       const cfz = -Math.cos(camYaw.current);
       desired.set(nx - cfx * back, ny + height, nz - cfz * back);
-      look.set(nx, ny + 0.85, nz);
+      look.set(nx, ny + 0.7, nz);
     }
 
     const cam = state.camera;
@@ -230,11 +303,6 @@ export function Player({ onReady }: PlayerProps) {
       published.current = true;
     }
     writeProbe(bodyYaw.current, moving ? speed : 0, nx, ny, nz, near);
-
-    if (!readySent.current) {
-      readySent.current = true;
-      onReady();
-    }
   });
 
   const avatar = useGameStore((s) => s.avatar);
@@ -246,31 +314,12 @@ export function Player({ onReady }: PlayerProps) {
       ref={body}
       type="kinematicPosition"
       colliders={false}
-      position={[0, 1.35, 9]}
+      position={[0, SPAWN_Y, 9]}
       enabledRotations={[false, false, false]}
     >
-      <CapsuleCollider args={[0.4, 0.28]} />
+      <CapsuleCollider args={[CAPSULE_HALF, CAPSULE_RADIUS]} />
       <group ref={visual}>
-        <mesh castShadow position={[0, 0, 0]}>
-          <capsuleGeometry args={[0.28, 0.78, 6, 10]} />
-          <meshStandardMaterial color={cloth} roughness={0.78} />
-        </mesh>
-        <mesh castShadow position={[0.32, 0.12, 0]} rotation={[0, 0, 0.18]}>
-          <capsuleGeometry args={[0.07, 0.36, 4, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.7} />
-        </mesh>
-        <mesh castShadow position={[-0.32, 0.12, 0]} rotation={[0, 0, -0.18]}>
-          <capsuleGeometry args={[0.07, 0.36, 4, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.7} />
-        </mesh>
-        <mesh castShadow position={[0, 0.62, 0]}>
-          <sphereGeometry args={[0.2, 16, 14]} />
-          <meshStandardMaterial color={skin} roughness={0.62} />
-        </mesh>
-        <mesh position={[0, 0.64, 0.16]}>
-          <boxGeometry args={[0.07, 0.045, 0.06]} />
-          <meshStandardMaterial color={WORLD.skinDeep} roughness={0.5} />
-        </mesh>
+        <Figure pose={pose} skin={skin} cloth={cloth} />
       </group>
     </RigidBody>
   );

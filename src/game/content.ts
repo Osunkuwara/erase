@@ -37,6 +37,13 @@ export const RECORDS: ContentRecord[] = [
     zone: "terraced-city",
   },
   {
+    id: "cesium-world-layer",
+    title: "The globe outside the courtyard",
+    body: "The Cesium globe is a way to leave the greybox and walk a world surface. It is not a map from the novels, and it is not the Terraced City.",
+    canonStatus: "expansion",
+    zone: "cesium-world",
+  },
+  {
     id: "memory-record-act",
     title: "Recording a fragment",
     body: "Keeping a fragment on your person is a game action. The novels do not describe this archive.",

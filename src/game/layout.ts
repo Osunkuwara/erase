@@ -6,7 +6,7 @@ export type BoxSpec = {
 };
 
 export const BOXES: BoxSpec[] = [
-  { position: [0, 0.47, -2.5], size: [4.2, 0.3, 5.2], color: "sand", rotation: [0.22, 0, 0] },
+  { position: [0, 0.4, -2.75], size: [4.2, 0.28, 5.6], color: "sand", rotation: [0.22, 0, 0] },
   { position: [0, 0.55, -8.2], size: [16, 1.1, 6.2], color: "stone" },
   { position: [0, 1.15, -13.1], size: [18, 2.3, 4.4], color: "clay" },
   { position: [-10.2, 0.9, -9.2], size: [5.2, 1.8, 5], color: "sand" },

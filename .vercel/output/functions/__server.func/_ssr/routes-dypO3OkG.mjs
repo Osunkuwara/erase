@@ -1,7 +1,7 @@
 import { i as __toESM } from "../_runtime.mjs";
-import { v as require_jsx_runtime, y as require_react } from "../_libs/@react-three/fiber+[...].mjs";
+import { C as require_react, S as require_jsx_runtime } from "../_libs/@react-three/drei+[...].mjs";
 import { n as persist, r as create, t as createJSONStorage } from "../_libs/zustand.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/routes-DhP25J7r.js
+//#region node_modules/.nitro/vite/services/ssr/assets/routes-dypO3OkG.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 var __defProp = Object.defineProperty;
@@ -397,7 +397,7 @@ function EntryScreen({ onStart }) {
 	});
 }
 var routes_exports = /* @__PURE__ */ __exportAll({ component: () => Home });
-var Play = (0, import_react.lazy)(() => import("./Play-CnFAut_V.mjs"));
+var Play = (0, import_react.lazy)(() => import("./Play-Bqi3eVdo.mjs"));
 function Home() {
 	const [live, setLive] = (0, import_react.useState)(false);
 	if (!live) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EntryScreen, { onStart: () => setLive(true) });

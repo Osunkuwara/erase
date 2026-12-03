@@ -1,79 +1,6 @@
-import { i as __toESM } from "../../_runtime.mjs";
-import { d as MathUtils, f as Matrix4, g as Vector3, i as suspend, l as DynamicDrawUsage, m as Quaternion, n as useFrame, o as BufferAttribute, p as Object3D, r as useThree, s as BufferGeometry, u as Euler, y as require_react } from "./fiber+[...].mjs";
-import { a as kI, i as fA, n as Rg, r as cg, t as EI } from "../dimforge__rapier3d-compat.mjs";
-//#region node_modules/three-stdlib/utils/BufferGeometryUtils.js
-function mergeVertices(geometry, tolerance = 1e-4) {
-	tolerance = Math.max(tolerance, Number.EPSILON);
-	const hashToIndex = {};
-	const indices = geometry.getIndex();
-	const positions = geometry.getAttribute("position");
-	const vertexCount = indices ? indices.count : positions.count;
-	let nextIndex = 0;
-	const attributeNames = Object.keys(geometry.attributes);
-	const attrArrays = {};
-	const morphAttrsArrays = {};
-	const newIndices = [];
-	const getters = [
-		"getX",
-		"getY",
-		"getZ",
-		"getW"
-	];
-	for (let i = 0, l = attributeNames.length; i < l; i++) {
-		const name = attributeNames[i];
-		attrArrays[name] = [];
-		const morphAttr = geometry.morphAttributes[name];
-		if (morphAttr) morphAttrsArrays[name] = new Array(morphAttr.length).fill(0).map(() => []);
-	}
-	const decimalShift = Math.log10(1 / tolerance);
-	const shiftMultiplier = Math.pow(10, decimalShift);
-	for (let i = 0; i < vertexCount; i++) {
-		const index = indices ? indices.getX(i) : i;
-		let hash = "";
-		for (let j = 0, l = attributeNames.length; j < l; j++) {
-			const name = attributeNames[j];
-			const attribute = geometry.getAttribute(name);
-			const itemSize = attribute.itemSize;
-			for (let k = 0; k < itemSize; k++) hash += `${~~(attribute[getters[k]](index) * shiftMultiplier)},`;
-		}
-		if (hash in hashToIndex) newIndices.push(hashToIndex[hash]);
-		else {
-			for (let j = 0, l = attributeNames.length; j < l; j++) {
-				const name = attributeNames[j];
-				const attribute = geometry.getAttribute(name);
-				const morphAttr = geometry.morphAttributes[name];
-				const itemSize = attribute.itemSize;
-				const newarray = attrArrays[name];
-				const newMorphArrays = morphAttrsArrays[name];
-				for (let k = 0; k < itemSize; k++) {
-					const getterFunc = getters[k];
-					newarray.push(attribute[getterFunc](index));
-					if (morphAttr) for (let m = 0, ml = morphAttr.length; m < ml; m++) newMorphArrays[m].push(morphAttr[m][getterFunc](index));
-				}
-			}
-			hashToIndex[hash] = nextIndex;
-			newIndices.push(nextIndex);
-			nextIndex++;
-		}
-	}
-	const result = geometry.clone();
-	for (let i = 0, l = attributeNames.length; i < l; i++) {
-		const name = attributeNames[i];
-		const oldAttribute = geometry.getAttribute(name);
-		const buffer = new oldAttribute.array.constructor(attrArrays[name]);
-		const attribute = new BufferAttribute(buffer, oldAttribute.itemSize, oldAttribute.normalized);
-		result.setAttribute(name, attribute);
-		if (name in morphAttrsArrays) for (let j = 0; j < morphAttrsArrays[name].length; j++) {
-			const oldMorphAttribute = geometry.morphAttributes[name][j];
-			const buffer2 = new oldMorphAttribute.array.constructor(morphAttrsArrays[name][j]);
-			const morphAttribute = new BufferAttribute(buffer2, oldMorphAttribute.itemSize, oldMorphAttribute.normalized);
-			result.morphAttributes[name][j] = morphAttribute;
-		}
-	}
-	result.setIndex(newIndices);
-	return result;
-}
-//#endregion
+import { i as __toESM } from "../_runtime.mjs";
+import { C as require_react, _ as Object3D, a as useFrame, b as Vector3, g as Matrix4, h as MathUtils, l as BufferAttribute, m as Euler, o as useThree, p as DynamicDrawUsage, r as mergeVertices, s as suspend, u as BufferGeometry, v as Quaternion } from "./@react-three/drei+[...].mjs";
+import { a as kI, i as fA, n as Rg, r as cg, t as EI } from "./dimforge__rapier3d-compat.mjs";
 //#region node_modules/@react-three/rapier/dist/react-three-rapier.esm.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 function _toPrimitive(t, r) {
@@ -509,6 +436,13 @@ var useColliderEvents = (getCollider, props, events, activeEvents = {}) => {
 var cleanRigidBodyPropsForCollider = (props = {}) => {
 	return _objectWithoutProperties(props, _excluded$2);
 };
+var useMutableCallback = (fn) => {
+	const ref = (0, import_react.useRef)(fn);
+	(0, import_react.useEffect)(() => {
+		ref.current = fn;
+	}, [fn]);
+	return ref;
+};
 /**
 * Exposes the Rapier context, and world
 * @category Hooks
@@ -517,6 +451,20 @@ var useRapier = () => {
 	const rapier = (0, import_react.useContext)(rapierContext);
 	if (!rapier) throw new Error("react-three-rapier: useRapier must be used within <Physics />!");
 	return rapier;
+};
+/**
+* Registers a callback to be called before the physics step
+* @category Hooks
+*/
+var useBeforePhysicsStep = (callback) => {
+	const { beforeStepCallbacks } = useRapier();
+	const ref = useMutableCallback(callback);
+	(0, import_react.useEffect)(() => {
+		beforeStepCallbacks.add(ref);
+		return () => {
+			beforeStepCallbacks.delete(ref);
+		};
+	}, []);
 };
 /**
 * @internal
@@ -609,7 +557,7 @@ var getCollisionPayloadFromSource = (target, other) => {
 	};
 };
 var importRapier = async () => {
-	let r = await import("../dimforge__rapier3d-compat.mjs").then((n) => n.o);
+	let r = await import("./dimforge__rapier3d-compat.mjs").then((n) => n.o);
 	await r.init();
 	return r;
 };
@@ -1360,4 +1308,4 @@ var InstancedRigidBodies = /*#__PURE__*/ (0, import_react.memo)((_ref) => {
 });
 InstancedRigidBodies.displayName = "InstancedRigidBodies";
 //#endregion
-export { useRapier as a, RigidBody as i, CuboidCollider as n, Physics as r, CapsuleCollider as t };
+export { useBeforePhysicsStep as a, RigidBody as i, CuboidCollider as n, useRapier as o, Physics as r, CapsuleCollider as t };

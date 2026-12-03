@@ -15,6 +15,7 @@ const GAME_KEYS = new Set([
 
 const keys = new Set<string>();
 const holds = { jump: false, run: false, interact: false };
+const pulses = { jump: 0, interact: 0 };
 const stick = { x: 0, y: 0, active: false };
 let override: Set<string> | null = null;
 let blocked = false;
@@ -31,6 +32,10 @@ export function setHold(name: keyof typeof holds, active: boolean) {
   holds[name] = active;
 }
 
+export function pulseAction(name: keyof typeof pulses) {
+  pulses[name] = performance.now() + 160;
+}
+
 export function setStick(x: number, y: number, active: boolean) {
   stick.x = x;
   stick.y = y;
@@ -45,6 +50,8 @@ export function resetInput() {
   stick.x = 0;
   stick.y = 0;
   stick.active = false;
+  pulses.jump = 0;
+  pulses.interact = 0;
   override = null;
   blocked = false;
 }
@@ -68,9 +75,10 @@ export function readMove() {
     z += -stick.y;
   }
 
-  let jump = down("Space") || (!override && holds.jump);
+  const now = typeof performance !== "undefined" ? performance.now() : 0;
+  let jump = down("Space") || (!override && (holds.jump || pulses.jump > now));
   let run = down("ShiftLeft") || down("ShiftRight") || (!override && holds.run);
-  let interact = down("KeyE") || (!override && holds.interact);
+  let interact = down("KeyE") || (!override && (holds.interact || pulses.interact > now));
 
   if (!override && typeof navigator !== "undefined" && navigator.getGamepads) {
     const pads = navigator.getGamepads();
